@@ -1,4 +1,7 @@
 # Drone Rescue People
+
+[![Initial state](./images/preview.png)](./images/preview.png)
+
 The rescue controller in [`DroneRescuePeople/code.py`](DroneRescuePeople/code.py) flies a quadrotor through four phases:
 1. **GO_TO_ZONE** — take off and fly from the boat to the known survivor area.
 2. **SPIRAL_SEARCH** — descend and follow an expanding Archimedean spiral while inspecting the ventral camera.
@@ -80,11 +83,10 @@ Tighter waypoint tolerances improve route accuracy but can make movement slower 
 The images show the intended progression. Screenshots that have not been captured yet are represented with placeholders in `DroneRescuePeople/images/`.
 | State | Screenshot |
 | --- | --- |
-| Initial / preview | [![Initial state](DroneRescuePeople/images/preview.png)](DroneRescuePeople/images/preview.png) |
-| GO_TO_ZONE | [![Go to zone](DroneRescuePeople/images/go_to_zone.png)](DroneRescuePeople/images/go_to_zone.png) |
-| SPIRAL_SEARCH | [![Spiral search](DroneRescuePeople/images/spiral_search.png)](DroneRescuePeople/images/spiral_search.png) |
-| RETURN_TO_BOAT | [![Return to boat placeholder](DroneRescuePeople/images/return_to_boat.svg)](DroneRescuePeople/images/return_to_boat.svg)<br>*Placeholder: capture a run returning to the boat.* |
-| LAND | [![Landing placeholder](DroneRescuePeople/images/land.svg)](DroneRescuePeople/images/land.svg)<br>*Placeholder: capture the drone during landing and the console summary.* |
+| GO_TO_ZONE | [![Go to zone](./images/go_to_zone.png)](./images/go_to_zone.png) |
+| SPIRAL_SEARCH | [![Spiral search](./images/spiral_search.png)](./images/spiral_search.png) |
+| RETURN_TO_BOAT | [![Return to boat placeholder](./images/return_to_boat.png)](./images/return_to_boat.png)<br>*Placeholder: run returning to the boat.* |
+| LAND | [![Landing placeholder](./images/land.png)](./images/land.png)<br>*Placeholder: drone during landing and console.* |
 
 ### Performance
 Performance is measured by the number of distinct survivors confirmed by the detector. The primary metric is:
