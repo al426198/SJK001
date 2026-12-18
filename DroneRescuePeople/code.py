@@ -20,8 +20,9 @@ MAX_SEARCH_RADIUS = 16.0    # maximum lookup radius (m)
 WAYPOINT_TOL = 0.35         # arrival tolerance (m)
 
 ROTATION_STEP = 30          # n.º of angles
-CLUSTER_RADIUS = 1.3        # max cluster diameter (for Haar)
-MIN_CONFIRMATIONS = 2       # number of detections/face
+CLUSTER_RADIUS = 1.3        # max cluster radius
+MIN_CONFIRMATIONS = 4       # number of detections/face
+FACE_NON_WATER_MIN = 0.1    # color difference ratio
 
 # load classifier
 CASCADE_PATH = "/resources/haarcascade_frontalface_default.xml"
@@ -142,7 +143,27 @@ def rotate_image_full(gray_img, angle_deg):
     M_inv = cv2.invertAffineTransform(M)
     return rotated, M_inv
 
+# checks if a given region matches a skin tone 
+# separates water textures from skin
+def is_skin_patch(bgr_roi):
+
+    if bgr_roi is None or bgr_roi.size == 0:
+        return False
+
+    hsv = cv2.cvtColor(bgr_roi, cv2.COLOR_BGR2HSV)
+    lower_water = np.array([65, 35, 15], dtype=np.uint8)
+    upper_water = np.array([255, 180, 135], dtype=np.uint8)
+    water_mask = cv2.inRange(hsv, lower_water, upper_water)
+
+    b = bgr_roi[:, :, 0].astype(np.int16)
+    g = bgr_roi[:, :, 1].astype(np.int16)
+    r = bgr_roi[:, :, 2].astype(np.int16)
+
+    ratio = np.count_nonzero(water_mask) / float(bgr_roi.shape[0] * bgr_roi.shape[1])
+    return ratio >= FACE_NON_WATER_MIN
+
 # multi-angle face detection
+# avoids false positives color filtering
 def detect_faces_multirotation(bgr_img):
     gray = cv2.cvtColor(bgr_img, cv2.COLOR_BGR2GRAY)
     gray = cv2.equalizeHist(gray)
@@ -175,9 +196,17 @@ def detect_faces_multirotation(bgr_img):
             else:
                 cx_orig, cy_orig = cx_rot, cy_rot
 
-            if 0 <= cx_orig < w and 0 <= cy_orig < h:
-                radius = int(max(fw, fh) / 2.0)
-                raw_detections.append((cx_orig, cy_orig, radius))
+            half = int(max(fw, fh) / 2.0)
+            x1 = max(0, int(cx_orig - half))
+            y1 = max(0, int(cy_orig - half))
+            x2 = min(w, int(cx_orig + half))
+            y2 = min(h, int(cy_orig + half))
+
+            if x2 > x1 and y2 > y1:
+                roi_bgr = bgr_img[y1:y2, x1:x2]
+                if not is_skin_patch(roi_bgr):
+                    continue
+                raw_detections.append((cx_orig, cy_orig, half))
 
     # supress multi-detections
     merged = []
