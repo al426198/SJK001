@@ -72,6 +72,7 @@ The script does not add `confirmed` positions to a rescue delivery API or persis
 | `ROTATION_STEP` | 30 degrees | Angle between face-detection rotations |
 | `CLUSTER_RADIUS` | 1.3 m | Maximum separation for one person cluster |
 | `MIN_CONFIRMATIONS` | 4 | Repeated detections required to confirm a person |
+
 Increasing the confirmation threshold reduces false positives but may miss quickly passing people. 
 Tighter waypoint tolerances improve route accuracy but can make movement slower or leave the drone waiting at a waypoint.
 
