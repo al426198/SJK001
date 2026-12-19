@@ -12,31 +12,46 @@ SURVIVORS_GPS = (40, 16, 47.23, 'N', 3, 49, 1.78, 'W')
 
 # hyperparameters
 TRANSIT_ALTITUDE = 4.0      # travel height (m)
-SEARCH_ALTITUDE = 3.0       # search height (m)
+SEARCH_ALTITUDE = 2.5       # search height (m) - lower = bigger faces
 
-SPIRAL_SPACING = 1.6        # radial distance between spiral laps (m)
+SPIRAL_SPACING = 1.5        # radial distance between spiral laps (m)
 SPIRAL_ARC_STEP = 0.45      # waypoint distance (m)
 MAX_SEARCH_RADIUS = 16.0    # maximum lookup radius (m)
 WAYPOINT_TOL = 0.35         # arrival tolerance (m)
 
-ROTATION_STEP = 30          # n.º of angles
-CLUSTER_RADIUS = 1.3        # max cluster radius
-MIN_CONFIRMATIONS = 4       # number of detections/face
-FACE_NON_WATER_MIN = 0.1    # color difference ratio
+ROTATION_STEP = 30          # degrees between rotations (Haar tolerates ~ +-15)
+CLUSTER_RADIUS = 1.5        # max cluster radius (m)
+MIN_CONFIRMATIONS = 10      # frames needed to confirm a survivor
+
+USE_SKIN_FILTER = True      # with/without skin filter
+SKIN_MIN_RATIO = 0.15       # min fraction of skin-like pixels in the ROI
+SKIN_CR = (133, 180)        # upper "skin" bound
+SKIN_CB = (77, 135)         # lower "skin" bound
 
 # load classifier
-CASCADE_PATH = "/resources/haarcascade_frontalface_default.xml"
-if not os.path.exists(CASCADE_PATH):
-    CASCADE_PATH = cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
-face_cascade = cv2.CascadeClassifier(CASCADE_PATH)
+CASCADE_CANDIDATES = [
+    "/resources/exercises/rescue_people/haarcascade_frontalface_default.xml",
+    "/resources/haarcascade_frontalface_default.xml",
+    cv2.data.haarcascades + "haarcascade_frontalface_default.xml",
+]
+face_cascade = cv2.CascadeClassifier()
+for path in CASCADE_CANDIDATES:
+    if os.path.exists(path) and face_cascade.load(path):
+        print(f"Cascade loaded from: {path}")
+        break
+if face_cascade.empty():
+    raise RuntimeError("Could not load haarcascade_frontalface_default.xml")
+
+clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+
 
 # degrees-minutes-seconds to degrees
 def dms_to_dd(deg, minutes, seconds, direction):
     dd = deg + minutes / 60.0 + seconds / 3600.0
     return -dd if direction in ('S', 'W') else dd
 
+
 # latitude-longitude to UTM (meters)
-# (vibecoded method)
 def latlon_to_utm(lat, lon):
     a = 6378137.0
     f = 1.0 / 298.257223563
@@ -79,20 +94,18 @@ def latlon_to_utm(lat, lon):
 
     return easting, northing
 
-# turns dms to local offsets
+
+# turns dms to local drone offsets (origin = boat / takeoff point)
 def compute_local_target():
-    # dms to degrees
     boat_lat = dms_to_dd(*BOAT_GPS[:4])
     boat_lon = dms_to_dd(*BOAT_GPS[4:])
     surv_lat = dms_to_dd(*SURVIVORS_GPS[:4])
     surv_lon = dms_to_dd(*SURVIVORS_GPS[4:])
 
-    # degrees to UTM
     boat_e, boat_n = latlon_to_utm(boat_lat, boat_lon)
     surv_e, surv_n = latlon_to_utm(surv_lat, surv_lon)
 
-    # local offsets
-    return boat_n - surv_n, boat_e - surv_e
+    return boat_n - surv_n, boat_e - surv_e 
 
 
 # generate linear waypoints
@@ -125,7 +138,7 @@ def generate_spiral_waypoints(cx, cy, z, spacing, arc_step, max_radius):
     return waypoints
 
 
-# rotate image
+# rotate image keeping the whole content
 def rotate_image_full(gray_img, angle_deg):
     h, w = gray_img.shape[:2]
     cx, cy = w / 2.0, h / 2.0
@@ -143,47 +156,60 @@ def rotate_image_full(gray_img, angle_deg):
     M_inv = cv2.invertAffineTransform(M)
     return rotated, M_inv
 
-# checks if a given region matches a skin tone 
-# separates water textures from skin
-def is_skin_patch(bgr_roi):
 
+# skin-tone check (YCrCb), separates water from skin
+def is_skin_patch(bgr_roi):
     if bgr_roi is None or bgr_roi.size == 0:
         return False
+    if not USE_SKIN_FILTER:
+        return True
 
-    hsv = cv2.cvtColor(bgr_roi, cv2.COLOR_BGR2HSV)
-    lower_water = np.array([65, 35, 15], dtype=np.uint8)
-    upper_water = np.array([255, 180, 135], dtype=np.uint8)
-    water_mask = cv2.inRange(hsv, lower_water, upper_water)
+    ycrcb = cv2.cvtColor(bgr_roi, cv2.COLOR_BGR2YCrCb)
+    cr = ycrcb[:, :, 1]
+    cb = ycrcb[:, :, 2]
+    mask = (cr >= SKIN_CR[0]) & (cr <= SKIN_CR[1]) & (cb >= SKIN_CB[0]) & (cb <= SKIN_CB[1])
+    ratio = np.count_nonzero(mask) / float(mask.size)
+    return ratio >= SKIN_MIN_RATIO
 
-    b = bgr_roi[:, :, 0].astype(np.int16)
-    g = bgr_roi[:, :, 1].astype(np.int16)
-    r = bgr_roi[:, :, 2].astype(np.int16)
 
-    ratio = np.count_nonzero(water_mask) / float(bgr_roi.shape[0] * bgr_roi.shape[1])
-    return ratio >= FACE_NON_WATER_MIN
+# merge detections of the same face found at different rotations
+def merge_detections(dets):
+    merged = []
+    for (cx, cy, r) in dets:
+        for item in merged:
+            if math.hypot(cx - item[0], cy - item[1]) < max(25.0, 0.8 * max(r, item[2])):
+                n = item[3]
+                item[0] = (item[0] * n + cx) / (n + 1)
+                item[1] = (item[1] * n + cy) / (n + 1)
+                item[2] = max(item[2], r)
+                item[3] = n + 1
+                break
+        else:
+            merged.append([cx, cy, r, 1])
+    return [(c[0], c[1], c[2]) for c in merged]
+
 
 # multi-angle face detection
-# avoids false positives color filtering
+# returns (accepted, rejected_by_color_filter)
 def detect_faces_multirotation(bgr_img):
     gray = cv2.cvtColor(bgr_img, cv2.COLOR_BGR2GRAY)
-    gray = cv2.equalizeHist(gray)
+    gray = clahe.apply(gray)   
     h, w = gray.shape[:2]
 
-    raw_detections = []
+    accepted, rejected = [], []
 
     for angle in range(0, 360, ROTATION_STEP):
         if angle == 0:
-            rot_img = gray
-            M_inv = None
+            rot_img, M_inv = gray, None
         else:
             rot_img, M_inv = rotate_image_full(gray, angle)
 
         faces = face_cascade.detectMultiScale(
             rot_img,
             scaleFactor=1.1,
-            minNeighbors=5,
-            minSize=(18, 18),
-            maxSize=(120, 120)
+            minNeighbors=4,
+            minSize=(20, 20),
+            maxSize=(110, 110)
         )
 
         for (fx, fy, fw, fh) in faces:
@@ -204,44 +230,31 @@ def detect_faces_multirotation(bgr_img):
 
             if x2 > x1 and y2 > y1:
                 roi_bgr = bgr_img[y1:y2, x1:x2]
-                if not is_skin_patch(roi_bgr):
-                    continue
-                raw_detections.append((cx_orig, cy_orig, half))
+                det = (float(cx_orig), float(cy_orig), half)
+                if is_skin_patch(roi_bgr):
+                    accepted.append(det)
+                else:
+                    rejected.append(det)
 
-    # supress multi-detections
-    merged = []
-    for (cx, cy, r) in raw_detections:
-        found = False
-        for item in merged:
-            if math.hypot(cx - item[0], cy - item[1]) < 25.0:
-                item[0] = (item[0] + cx) / 2.0
-                item[1] = (item[1] + cy) / 2.0
-                item[2] = max(item[2], r)
-                found = True
-                break
-        if not found:
-            merged.append([cx, cy, r])
+    return merge_detections(accepted), merge_detections(rejected)
 
-    return merged
 
-# cast 2D image to world coords
+# cast 2D image to world coords (ventral camera, yaw-aware)
 def pixel_to_world(u, v, img_w, img_h, drone_pos, drone_yaw):
     x_d, y_d, z_d = drone_pos
-    focal_px = 0.75 * img_w 
 
-    dx_body = z_d * ((img_h / 2.0 - v) / focal_px)
-    dy_body = z_d * ((img_w / 2.0 - u) / focal_px)
+    dx_body = z_d * (img_h / 2.0 - v)
+    dy_body = z_d * (img_w / 2.0 - u)
 
     x_w = x_d + dx_body * math.cos(drone_yaw) - dy_body * math.sin(drone_yaw)
     y_w = y_d + dx_body * math.sin(drone_yaw) + dy_body * math.cos(drone_yaw)
     return x_w, y_w
 
-# register a person
-# adds clustering to avoid duplicated detection
+
+# register a person (clustering avoids duplicated detections)
 def register_person(xw, yw, clusters):
     for c in clusters:
-        dist = math.hypot(xw - c["x"], yw - c["y"])
-        if dist < CLUSTER_RADIUS:
+        if math.hypot(xw - c["x"], yw - c["y"]) < CLUSTER_RADIUS:
             n = c["hits"]
             c["x"] = (c["x"] * n + xw) / (n + 1)
             c["y"] = (c["y"] * n + yw) / (n + 1)
@@ -271,7 +284,7 @@ spiral_wps = generate_spiral_waypoints(
     target_x, target_y, SEARCH_ALTITUDE,
     SPIRAL_SPACING, SPIRAL_ARC_STEP, MAX_SEARCH_RADIUS
 )
-return_wps = reversed(transit_wps)
+return_wps = list(reversed(transit_wps)) + [(0.0, 0.0, TRANSIT_ALTITUDE)]
 wp_idx = 0
 person_clusters = []
 
@@ -293,16 +306,16 @@ while True:
             wp_idx += 1
             if wp_idx >= len(transit_wps):
                 print("Target reached")
-                state = "SPIRAL_SEARCH"
+                state = "SEARCH"
                 wp_idx = 0
 
-    elif state == "SPIRAL_SEARCH":
+    elif state == "SEARCH":
         wx, wy, wz = spiral_wps[wp_idx]
         HAL.set_cmd_pos(wx, wy, wz, 0.0)
         if math.hypot(pos[0] - wx, pos[1] - wy) < WAYPOINT_TOL and abs(pos[2] - wz) < 0.3:
             wp_idx += 1
             if wp_idx >= len(spiral_wps):
-                print(f"Finished spiral movement")
+                print("Finished spiral movement")
                 state = "RETURN_TO_BOAT"
                 wp_idx = 0
 
@@ -331,9 +344,15 @@ while True:
 
         # detect faces while on the spiral
         if state == "SPIRAL_SEARCH":
-            detections = detect_faces_multirotation(debug_img)
+            detections, rejected = detect_faces_multirotation(ventral_img)
+
+            # red = false positive (skin filter rejected)
+            for (cx, cy, r) in rejected:
+                cv2.circle(debug_img, (int(cx), int(cy)), int(r), (0, 0, 255), 1)
+
+            # green = accepted
             for (cx, cy, r) in detections:
-                cv2.circle(debug_img, (int(cx), int(cy)), r, (0, 255, 0), 2)
+                cv2.circle(debug_img, (int(cx), int(cy)), int(r), (0, 255, 0), 2)
                 xw, yw = pixel_to_world(cx, cy, img_w, img_h, pos, yaw)
                 register_person(xw, yw, person_clusters)
 
