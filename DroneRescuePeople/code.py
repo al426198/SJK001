@@ -12,21 +12,22 @@ SURVIVORS_GPS = (40, 16, 47.23, 'N', 3, 49, 1.78, 'W')
 
 # hyperparameters
 TRANSIT_ALTITUDE = 4.0      # travel height (m)
-SEARCH_ALTITUDE = 2.5       # search height (m) - lower = bigger faces
+SEARCH_ALTITUDE = 2.5       # search height (m)
 
 SPIRAL_SPACING = 1.5        # radial distance between spiral laps (m)
 SPIRAL_ARC_STEP = 0.45      # waypoint distance (m)
 MAX_SEARCH_RADIUS = 16.0    # maximum lookup radius (m)
 WAYPOINT_TOL = 0.35         # arrival tolerance (m)
 
-ROTATION_STEP = 30          # degrees between rotations (Haar tolerates ~ +-15)
+ROTATION_STEP = 30          # degrees between rotations
 CLUSTER_RADIUS = 1.5        # max cluster radius (m)
-MIN_CONFIRMATIONS = 10      # frames needed to confirm a survivor
+MIN_CONFIRMATIONS = 5       # frames needed to confirm a survivor
 
 USE_SKIN_FILTER = True      # with/without skin filter
 SKIN_MIN_RATIO = 0.15       # min fraction of skin-like pixels in the ROI
 SKIN_CR = (133, 180)        # upper "skin" bound
 SKIN_CB = (77, 135)         # lower "skin" bound
+FOCAL_FACTOR = 0.75         # focal factor of the camera
 
 # load classifier
 CASCADE_CANDIDATES = [
@@ -43,7 +44,6 @@ if face_cascade.empty():
     raise RuntimeError("Could not load haarcascade_frontalface_default.xml")
 
 clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
-
 
 # degrees-minutes-seconds to degrees
 def dms_to_dd(deg, minutes, seconds, direction):
@@ -242,9 +242,10 @@ def detect_faces_multirotation(bgr_img):
 # cast 2D image to world coords (ventral camera, yaw-aware)
 def pixel_to_world(u, v, img_w, img_h, drone_pos, drone_yaw):
     x_d, y_d, z_d = drone_pos
+    focal_px = FOCAL_FACTOR * img_w
 
-    dx_body = z_d * (img_h / 2.0 - v)
-    dy_body = z_d * (img_w / 2.0 - u)
+    dx_body = z_d * ((img_h / 2.0 - v) / focal_px)
+    dy_body = z_d * ((img_w / 2.0 - u) / focal_px)
 
     x_w = x_d + dx_body * math.cos(drone_yaw) - dy_body * math.sin(drone_yaw)
     y_w = y_d + dx_body * math.sin(drone_yaw) + dy_body * math.cos(drone_yaw)
@@ -343,7 +344,7 @@ while True:
         img_h, img_w = debug_img.shape[:2]
 
         # detect faces while on the spiral
-        if state == "SPIRAL_SEARCH":
+        if state == "SEARCH":
             detections, rejected = detect_faces_multirotation(ventral_img)
 
             # red = false positive (skin filter rejected)
