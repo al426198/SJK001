@@ -101,8 +101,7 @@ The images show the intended progression. Screenshots that have not been capture
 | GO_TO_ZONE | [![Go to zone](./images/go_to_zone.png)](./images/go_to_zone.png) |
 | SEARCH | [![Spiral search](./images/spiral_search.png)](./images/spiral_search.png) |
 | RETURN_TO_BOAT | [![Return to boat placeholder](./images/return_to_boat.png)](./images/return_to_boat.png)<br> |
-| LAND | [![Landing placeholder](./images/land.png)](./images/land.png)<br> |
-
+| LAND | [![Landing placeholder](./images/land.png)](./images/land.png)<br> |g
 ### Performance
 Performance is measured by the number of distinct survivors confirmed by the detector. The primary metric is:
 ```text
